@@ -39,6 +39,7 @@ server.tool(
     "contact_list",
     "List all contacts from your Infomaniak account",
     {},
+    { readOnlyHint: true, idempotentHint: true },
     async () => {
         const contacts = await contactClient.fetchAllContacts();
         return {
@@ -58,6 +59,7 @@ server.tool(
     {
         query: z.string().describe("Search query string"),
     },
+    { readOnlyHint: true, idempotentHint: true },
     async ({ query }) => {
         const allContacts = await contactClient.fetchAllContacts();
         const matches = contactClient.searchContacts(allContacts, query);
