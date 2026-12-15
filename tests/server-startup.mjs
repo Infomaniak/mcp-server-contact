@@ -27,8 +27,10 @@ function connectViaSymlink(followUpRequests = [], timeoutMs = 8000) {
             stdio: ["pipe", "pipe", "pipe"],
         });
 
+        let buffer = "";
         let initialized = false;
         let settled = false;
+        const parseErrors = [];
         const lastId = followUpRequests.length
             ? followUpRequests[followUpRequests.length - 1].id
             : 1;
@@ -41,32 +43,45 @@ function connectViaSymlink(followUpRequests = [], timeoutMs = 8000) {
             resolve(value);
         };
 
-        const timer = setTimeout(() => finish(null), timeoutMs);
+        const timer = setTimeout(() => {
+            if (parseErrors.length) {
+                console.error("unparseable stdout lines:", parseErrors);
+            }
+            finish(null);
+        }, timeoutMs);
 
         child.stdout.on("data", (chunk) => {
-            const stdout = chunk.toString();
-            for (const line of stdout.split("\n")) {
+            buffer += chunk.toString();
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+            for (const line of lines) {
                 const trimmed = line.trim();
                 if (!trimmed) continue;
+                let msg;
                 try {
-                    const msg = JSON.parse(trimmed);
-                    if (msg.id === 1 && followUpRequests.length && !initialized) {
-                        initialized = true;
-                        child.stdin.write(JSON.stringify({
-                            jsonrpc: "2.0",
-                            method: "notifications/initialized",
-                        }) + "\n");
-                        for (const request of followUpRequests) {
-                            child.stdin.write(JSON.stringify(request) + "\n");
-                        }
+                    msg = JSON.parse(trimmed);
+                } catch {
+                    parseErrors.push(trimmed);
+                    continue;
+                }
+                if (msg.id === 1 && followUpRequests.length && !initialized) {
+                    initialized = true;
+                    child.stdin.write(JSON.stringify({
+                        jsonrpc: "2.0",
+                        method: "notifications/initialized",
+                    }) + "\n");
+                    for (const request of followUpRequests) {
+                        child.stdin.write(JSON.stringify(request) + "\n");
                     }
-                    if (msg.id === lastId) finish(msg);
-                } catch {}
+                }
+                if (msg.id === lastId) finish(msg);
             }
         });
 
         // Exiting before answering means main() never connected the transport.
         child.on("exit", () => finish(null));
+        // A spawn failure (e.g. unreadable entry file) emits "error" without "exit".
+        child.on("error", () => finish(null));
 
         const initialize = {
             jsonrpc: "2.0",
